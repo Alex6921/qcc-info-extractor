@@ -1,0 +1,171 @@
+// ==UserScript==
+// @name         一键提取企业信息1.2TEST
+// @namespace    http://tampermonkey.net/
+// @version      1.2
+// @description  一键提取企业信息，支持公司和个体户，优化电话显示
+// @author       发
+// @match        *://www.qcc.com/firm/*
+// @grant        GM_setClipboard
+// ==/UserScript==
+
+(function() {
+    'use strict';
+
+    // 创建操作按钮
+    const createButton = () => {
+        const btn = document.createElement('button');
+        btn.innerHTML = '📋 提取信息';
+        btn.style = `
+            position: fixed;
+            top: 80px;
+            right: 20px;
+            z-index: 9999;
+            padding: 10px 16px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: 'Microsoft YaHei', sans-serif;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+            transition: all 0.3s ease;
+        `;
+
+        btn.addEventListener('mouseover', () => {
+            btn.style.background = '#0056b3';
+            btn.style.transform = 'translateY(-2px)';
+        });
+
+        btn.addEventListener('mouseout', () => {
+            btn.style.background = '#007bff';
+            btn.style.transform = 'translateY(0)';
+        });
+
+        return btn;
+    };
+
+    // 检测企业类型
+    const detectEnterpriseType = () => {
+        // 检查页面中是否包含"个体工商户"相关字样
+        const pageText = document.body.textContent;
+        if (pageText.includes('个体工商户') || pageText.includes('经营者')) {
+            return 'individual'; // 个体户
+        }
+        return 'company'; // 公司
+    };
+
+    // 精准信息提取
+    const extractEnterpriseInfo = () => {
+        try {
+            // 精确获取公司名称
+            const companyName = () => {
+                const nameElement = document.querySelector('h1.copy-value');
+                if (!nameElement) {
+                    const fallback = document.querySelector('.name-part-title');
+                    return fallback?.textContent?.split('\n')[0]?.trim() || '未找到';
+                }
+                return nameElement.textContent.replace(/，/g, '').trim();
+            };
+
+            // 字段提取方法
+            const getField = (fieldText, returnEmpty = false) => {
+                const labels = Array.from(document.querySelectorAll('.need-copy-field'));
+                const target = labels.find(label => {
+                    return label.textContent.trim().replace(/：/g, '') === fieldText;
+                });
+
+                if (!target) return returnEmpty ? '-' : '未找到';
+
+                // 值元素定位
+                const parentRow = target.closest('.rline');
+                const value = parentRow?.querySelector('.copy-value')?.textContent?.trim()
+                    || parentRow?.querySelector('a')?.textContent?.trim();
+
+                return value || (returnEmpty ? '-' : '无数据');
+            };
+
+            // 检测企业类型
+            const enterpriseType = detectEnterpriseType();
+
+            // 根据企业类型确定负责人字段
+            let legalRepresentative;
+            if (enterpriseType === 'individual') {
+                // 尝试获取经营者信息
+                legalRepresentative = getField('经营者');
+                // 如果没找到经营者，再尝试法定代表人
+                if (legalRepresentative === '未找到') {
+                    legalRepresentative = getField('法定代表人');
+                }
+            } else {
+                // 尝试获取法定代表人信息
+                legalRepresentative = getField('法定代表人');
+                // 如果没找到法定代表人，再尝试经营者
+                if (legalRepresentative === '未找到') {
+                    legalRepresentative = getField('经营者');
+                }
+            }
+
+            return {
+                公司名称: companyName(),
+                统一代码: getField('统一社会信用代码'),
+                注册地址: getField('地址'),
+                法定代表人: legalRepresentative,
+                联系电话: getField('电话', true), // 第二个参数为true时，未找到返回"-"
+                企业类型: enterpriseType === 'individual' ? '个体工商户' : '企业'
+            };
+
+        } catch (error) {
+            console.error('信息提取失败:', error);
+            return null;
+        }
+    };
+
+    // 主程序
+    const init = () => {
+        // 移除已存在的按钮（防止重复添加）
+        const existingBtn = document.getElementById('qcc-extractor-btn');
+        if (existingBtn) {
+            existingBtn.remove();
+        }
+
+        const btn = createButton();
+        btn.id = 'qcc-extractor-btn';
+
+        btn.addEventListener('click', () => {
+            const data = extractEnterpriseInfo();
+            if (data) {
+                const title = data.企业类型 === '个体工商户' ? '经营者' : '法定代表人';
+                const output = `${data.公司名称}\n住所地：${data.注册地址}\n${title}：${data.法定代表人}\n统一社会信用代码：${data.统一代码}\n联系电话：${data.联系电话}`;
+                GM_setClipboard(output, 'text');
+
+                // 添加复制成功动画
+                btn.innerHTML = '✅ 已复制到剪贴板';
+                btn.style.background = '#28a745';
+
+                setTimeout(() => {
+                    btn.innerHTML = '📋 提取信息';
+                    btn.style.background = '#007bff';
+                }, 1500);
+            } else {
+                btn.innerHTML = '❌ 提取失败';
+                btn.style.background = '#dc3545';
+
+                setTimeout(() => {
+                    btn.innerHTML = '📋 提取信息';
+                    btn.style.background = '#007bff';
+                }, 1500);
+            }
+        });
+
+        document.body.appendChild(btn);
+    };
+
+    // 页面加载完成后初始化
+    if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', () => {
+            setTimeout(init, 800);
+        });
+    } else {
+        setTimeout(init, 800);
+    }
+})();
